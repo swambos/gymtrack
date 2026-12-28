@@ -35,14 +35,24 @@ const Core = (() => {
     add: (t, s, now) => { const l = Math.max(0, timer.left(t, now) + s), dur = Math.max(1, t.dur + s, l); return t.end === null ? { dur, end: null, left: l } : { dur, end: now + l * 1000, left: null }; },
   };
 
+  // ---------- Carichi di partenza
+  /** Serie dell'ultima volta corrispondente a `s`, solo se fatta nella stessa scheda. */
+  const lastOf = (run, s, i) => !run?.same || !s ? null : run.sets.find(x => x.planned?.id === s.id) ?? (run.sets.some(x => x.planned) ? null : run.sets[i] ?? null);
+  /** Vale la scelta più recente tra il carico scritto a mano e quello usato in allenamento; altrimenti il programma. */
+  function startWeight(s, i, run, manual) {
+    const m = manual?.[s?.id], l = lastOf(run, s, i);
+    if (m && (!l || m.t > (run.t ?? 0))) return m.v;
+    return l ? l.weight ?? null : s?.weight ?? null;
+  }
+
   // ---------- Allenamento in corso
   const live = {
-    make: (sheet, prev, rest, now) => ({
+    make: (sheet, prev, rest, now, manual) => ({
       id: uid(), sheetId: sheet.id, code: sheet.code, title: sheet.title, start: now, note: '', cur: { e: 0, s: 0 }, timer: null,
       exercises: sheet.exercises.map(e => {
-        const { sets: p, same } = prev(e);
+        const run = prev(e), p = run.sets;
         return { id: e.id, name: e.name, rest: rest(e), cues: e.cues, unit: e.unit ?? '', noload: !!e.noload, tech: e.tech, linked: e.linked, prev: p,
-          sets: (e.sets.length ? e.sets : [null]).map((s, i) => ({ id: uid(), planned: s && { ...s }, target: s?.target ?? T('open'), hint: s?.note ?? '', weight: (same ? p[i]?.weight : null) ?? s?.weight ?? null, value: s?.target.high || (same ? p[i]?.value : 0) || 0, done: false, note: '' })) };
+          sets: (e.sets.length ? e.sets : [null]).map((s, i) => ({ id: uid(), planned: s && { ...s }, target: s?.target ?? T('open'), hint: s?.note ?? '', weight: startWeight(s, i, run, manual), value: s?.target.high || lastOf(run, s, i)?.value || 0, done: false, note: '' })) };
       }),
     }),
     group: (w, e) => { let a = e, b = e; while (a > 0 && w.exercises[a - 1].linked) a--; while (b < w.exercises.length - 1 && w.exercises[b].linked) b++; return [a, b]; },
@@ -148,6 +158,6 @@ const Core = (() => {
   }
   const best = list => list.flatMap(r => r.sets.map(s => ({ s, t: r.t }))).reduce((a, b) => !a || (b.s.weight || 0) > (a.s.weight || 0) || ((b.s.weight || 0) === (a.s.weight || 0) && b.s.value > a.s.value) ? b : a, null);
 
-  return { uid, num, kg, clock, dec, key, T, tLabel, summary, resLabel, secL, TECH, timer, live, day0, addD, daysBetween, cyclePos, nextSheet, ics, minus, volume, reps, logSets, lastRun, lastSets, compare, period, METRICS, records, best };
+  return { uid, num, kg, clock, dec, key, T, tLabel, summary, resLabel, secL, TECH, timer, live, startWeight, day0, addD, daysBetween, cyclePos, nextSheet, ics, minus, volume, reps, logSets, lastRun, lastSets, compare, period, METRICS, records, best };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

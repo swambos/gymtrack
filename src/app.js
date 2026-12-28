@@ -12,7 +12,7 @@ let db = null;
 const open = () => new Promise((ok, no) => { const r = indexedDB.open('gymtrack2', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
 const tx = (mode, f) => new Promise((ok, no) => { if (!db) return no(new Error('archivio non disponibile')); const t = db.transaction('kv', mode), q = f(t.objectStore('kv')); t.oncomplete = () => ok(q?.result); t.onerror = t.onabort = () => no(t.error); });
 const get = k => tx('readonly', s => s.get(k)), put = (k, v) => tx('readwrite', s => s.put(v, k)), del = k => tx('readwrite', s => s.delete(k));
-const fresh = () => ({ v: 2, code: '', plans: [], logs: [], live: null, anchor: null, ex: {}, checks: {}, times: { morning: '08:00', evening: '20:30', gym: '18:00' }, prefs: { step: 2.5, rest: 0, theme: 'dark', wake: true, sound: true }, backup: null, hint: true });
+const fresh = () => ({ v: 2, code: '', plans: [], logs: [], live: null, anchor: null, ex: {}, w: {}, checks: {}, times: { morning: '08:00', evening: '20:30', gym: '18:00' }, prefs: { step: 2.5, rest: 0, theme: 'dark', wake: true, sound: true }, backup: null, hint: true });
 let st = fresh();
 const save = () => put('state', J(st)).catch(e => toast('Salvataggio non riuscito: ' + (e?.message ?? 'errore')));
 const load = s => { const f = fresh(); return { ...f, ...s, times: { ...f.times, ...s.times }, prefs: { ...f.prefs, ...s.prefs } }; };
@@ -41,6 +41,9 @@ const ui = { tab: 'home', stack: [], liveOpen: false, hist: 'log', ex: null, met
 const top_ = () => ui.stack.at(-1), go = (n, ...a) => { ui.stack.push({ n, a, y: scrollY }); paint(true); }, back = () => { const s = ui.stack.pop(); paint(); scrollTo(0, s?.y ?? 0); };
 const plan = () => st.plans.at(-1), sheet = id => st.plans.flatMap(p => p.sheets).find(s => s.id === id);
 const exd = name => st.ex[C.key(name)] ??= { note: null, photos: [], rest: null }, note = e => st.ex[C.key(e.name)]?.note ?? e.mine ?? '';
+// Carichi attuali di un esercizio: quelli scritti a mano o usati per ultimi
+const weights = e => { const r = C.lastRun(st.logs, e.id, e.name); return e.sets.map((s, i) => C.startWeight(s, i, r, st.w)); };
+const nowSets = e => { const w = weights(e); return e.sets.map((s, i) => ({ ...s, weight: w[i] })); };
 const title = s => s.title || 'Scheda ' + s.code;
 const day = d => { const n = Math.round((C.day0(d) - C.day0(Date.now())) / 864e5); return n === 0 ? 'Oggi' : n === 1 ? 'Domani' : n === -1 ? 'Ieri' : new Date(d).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' }); };
 const hm = t => new Date(t).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }), mins = l => Math.max(0, Math.round((l.end - l.start) / 6e4));
@@ -82,11 +85,11 @@ const V = {
   old(id) { const p = st.plans.find(x => x.id === id); return !p ? head('Piano non trovato') : head(p.name) + sheetCards(p) + ['on', 'off'].map(k => `<h2>Dieta, giorno ${k.toUpperCase()}</h2>` + dietCards(p, k)).join(''); },
   sheet(id) {
     const s = sheet(id); if (!s) return head('Scheda non trovata'); const cur = plan().sheets.includes(s);
-    return head(`${s.code} · ${title(s)}`) + s.exercises.map(e => { const l = C.lastSets(st.logs, e.id, e.name); return `<button class="card" data-a="exercise:${esc(id)}:${esc(e.id)}"><div><h3>${esc(e.name)}</h3><p class="dim">${esc(C.summary(e.sets))}${e.unit ? ' ' + esc(e.unit) : ''}</p>${techLine(e, e.linked)}${e.cues ? `<p class="sm">${esc(e.cues)}</p>` : ''}${note(e) ? `<p class="sm dim pre">${esc(note(e))}</p>` : ''}${l.length && !e.noload ? `<p class="sm good b">Ultima: ${l.map(r => esc(C.resLabel(r))).join(', ')}</p>` : ''}</div></button>`; }).join('') + (cur ? `<button class="btn p" data-a="start:${esc(id)}">${st.live ? "Torna all'allenamento in corso" : 'Inizia allenamento'}</button>` : '');
+    return head(`${s.code} · ${title(s)}`) + s.exercises.map(e => { const l = C.lastSets(st.logs, e.id, e.name); return `<button class="card" data-a="exercise:${esc(id)}:${esc(e.id)}"><div><h3>${esc(e.name)}</h3><p class="dim">${esc(C.summary(nowSets(e)))}${e.unit ? ' ' + esc(e.unit) : ''}</p>${techLine(e, e.linked)}${e.cues ? `<p class="sm">${esc(e.cues)}</p>` : ''}${note(e) ? `<p class="sm dim pre">${esc(note(e))}</p>` : ''}${l.length && !e.noload ? `<p class="sm good b">Ultima: ${l.map(r => esc(C.resLabel(r))).join(', ')}</p>` : ''}</div></button>`; }).join('') + (cur ? `<button class="btn p" data-a="start:${esc(id)}">${st.live ? "Torna all'allenamento in corso" : 'Inizia allenamento'}</button>` : '');
   },
   exercise(sid, eid) {
-    const e = sheet(sid)?.exercises.find(x => x.id === eid); if (!e) return head('Esercizio non trovato'); const k = C.key(e.name), d = st.ex[k], last = C.lastSets(st.logs, e.id, e.name);
-    return head(e.name) + `<div class="card"><h3>Programma</h3>${e.sets.map((s, i) => `<div class="row"><span class="dim">${i + 1}</span><span class="g">${esc(C.tLabel(s.target))}${s.target.kind === 'reps' ? ' rip' : ''}</span><span>${s.weight ? `${C.kg(s.weight)} ${esc(e.unit ?? '')} ${esc(s.note ?? '')}` : ''}</span></div>`).join('')}${techLine(e, e.linked)}${e.cues ? `<p>${esc(e.cues)}</p>` : ''}</div>
+    const e = sheet(sid)?.exercises.find(x => x.id === eid); if (!e) return head('Esercizio non trovato'); const k = C.key(e.name), d = st.ex[k], last = C.lastSets(st.logs, e.id, e.name), W = weights(e), at = `${sid}:${eid}`;
+    return head(e.name) + `<div class="card"><h3>${e.noload ? 'Programma' : `Serie e carichi${e.unit ? ', kg ' + esc(e.unit) : ''}`}</h3>${e.sets.map((s, i) => `<div class="row"><span class="dim">${i + 1}</span><span class="g">${esc(C.tLabel(s.target))}${s.target.kind === 'reps' ? ' rip' : ''}${s.note ? `<br><span class="sm dim">${esc(s.note)}</span>` : ''}${s.weight && s.weight !== W[i] ? `<br><span class="sm dim">Scheda: ${C.kg(s.weight)}</span>` : ''}</span>${e.noload ? '' : `<span class="wst"><button data-a="wadd:${at}:${i}:-1" aria-label="Diminuisci serie ${i + 1}">−</button><input data-i="wset:${at}:${i}" inputmode="decimal" value="${W[i] ? C.num(W[i]) : ''}" placeholder="–" aria-label="Carico serie ${i + 1} in kg" autocomplete="off"><button data-a="wadd:${at}:${i}:1" aria-label="Aumenta serie ${i + 1}">+</button></span>`}</div>`).join('')}${e.noload ? '' : `<button class="btn" data-a="wall:${at}">+${C.kg(st.prefs.step)} a tutte le serie</button><p class="sm dim">Il prossimo allenamento parte da questi carichi.</p>`}${techLine(e, e.linked)}${e.cues ? `<p>${esc(e.cues)}</p>` : ''}</div>
       <div class="card"><label class="f">Le mie note<textarea data-i="exnote:${esc(k)}" placeholder="Es. sedile 4, presa larga">${esc(note(e))}</textarea></label></div>
       <div class="card"><h3>Recupero</h3><div class="chips">${[null, ...RESTS].map(r => `<button class="chip" data-a="exrest:${esc(k)}:${r ?? ''}" aria-pressed="${(d?.rest ?? null) === r}">${r ? r + ' s' : 'Non indicato'}</button>`).join('')}</div></div>
       <div class="card"><h3>Regolazioni del macchinario</h3>${photos(d ?? {}, k)}${addPhoto(k)}</div>${last.length ? `<div class="card"><h3>Ultima volta</h3>${last.map(r => `<p>${esc(C.resLabel(r))}${r.note ? `<br><span class="sm dim">${esc(r.note)}</span>` : ''}</p>`).join('')}</div>` : ''}`;
@@ -224,7 +227,7 @@ async function wake() {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (Date.now() - lastSync > 6e5) sync(); if (!document.activeElement?.matches('input,textarea,select')) paint(); wake(); } });
 
 // ---------- Azioni
-const lset = () => st.live.exercises[st.live.cur.e].sets[st.live.cur.s], upd = () => { save(); paint(); };
+const exOf = (a, b) => sheet(a)?.exercises.find(e => e.id === b), lset = () => st.live.exercises[st.live.cur.e].sets[st.live.cur.s], upd = () => { save(); paint(); };
 const A = {
   tab(t) { ui.tab = t; ui.stack = []; ui.diet = null; paint(true); }, back() { back(); }, sheet(id) { ui.tab = 'sheets'; go('sheet', id); }, exercise(a, b) { go('exercise', a, b); }, old(id) { go('old', id); }, log(id) { ui.tab = 'history'; go('log', id); }, remind() { go('remind'); }, cycle() { go('cycle'); },
   hist(v) { ui.hist = v; paint(); }, days(v) { ui.days = +v; paint(); }, metric(v) { ui.metric = v; paint(); }, diet(v) { ui.diet = v; paint(); }, theme(v) { st.prefs.theme = v; upd(); },
@@ -236,10 +239,12 @@ const A = {
   async update() { const b = JSON.stringify(st.plans); try { await fetchPlans(st.code); await sync(); if (JSON.stringify(st.plans) === b) toast('Hai già la versione più recente.'); } catch { toast('Non riesco a controllare: serve la connessione.'); } },
   anchor(i) { st.anchor = { day: +C.day0(Date.now()), i: +i }; upd(); toast(`Impostato: oggi ${cycleName(+i)}`); },
   ck(id) { const k = dkey(), d = st.checks[k] ??= {}; if (d[id]) delete d[id]; else d[id] = Date.now(); upd(); },
+  wadd(a, b, i, d) { const e = exOf(a, b), s = e.sets[i]; st.w[s.id] = { v: Math.max(0, Math.round(((weights(e)[i] ?? 0) + d * st.prefs.step) * 100) / 100) || null, t: Date.now() }; upd(); },
+  wall(a, b) { const e = exOf(a, b), w = weights(e); e.sets.forEach((s, i) => { if (w[i]) st.w[s.id] = { v: Math.round((w[i] + st.prefs.step) * 100) / 100, t: Date.now() }; }); upd(); },
   exrest(k, v) { (st.ex[k] ??= { note: null, photos: [], rest: null }).rest = v ? +v : null; upd(); },
   async pick() { const v = await ask('Quale scheda?', '', plan().sheets.map(s => [`${s.code} · ${title(s)}`, s.id])); if (v) A.start(v); },
   start(id) {
-    if (!st.live) { const s = sheet(id); st.live = C.live.make(J(s), e => J(C.lastRun(st.logs, e.id, e.name)), e => e.noload ? 0 : st.ex[C.key(e.name)]?.rest ?? st.prefs.rest, Date.now()); save(); const pre = plan().supp.find(x => x.when === 'pre'); if (pre && !on(pre.id)) setTimeout(() => toast(`Ricorda: ${pre.name}`), 400); }
+    if (!st.live) { const s = sheet(id); st.live = C.live.make(J(s), e => J(C.lastRun(st.logs, e.id, e.name)), e => e.noload ? 0 : st.ex[C.key(e.name)]?.rest ?? st.prefs.rest, Date.now(), st.w); save(); const pre = plan().supp.find(x => x.when === 'pre'); if (pre && !on(pre.id)) setTimeout(() => toast(`Ricorda: ${pre.name}`), 400); }
     A.live();
   },
   live() { ui.liveOpen = true; paint(true); }, min() { ui.liveOpen = false; paint(true); },
@@ -274,6 +279,7 @@ const A = {
 async function give(f) { try { if (navigator.canShare?.({ files: [f] })) await navigator.share({ files: [f] }); else { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 6e4); } return true; } catch (e) { if (e.name !== 'AbortError') toast('Non riuscito: ' + e.message); return false; } }
 // Campi di testo: aggiornano i dati senza ridisegnare, così la tastiera resta aperta
 const IN = {
+  wset(v, a, b, i, el) { const n = v.trim() ? C.dec(v) : 0; el.classList.toggle('err', n === null); if (n === null) return; st.w[exOf(a, b).sets[i].id] = { v: n || null, t: Date.now() }; return 1; },
   exnote(v, k) { (st.ex[k] ??= { note: null, photos: [], rest: null }).note = v; return 1; },
   lw(v) { const n = v.trim() ? C.dec(v) : 0; if (n !== null) { C.live.setWeight(st.live, n || null); return 1; } }, lv(v) { const s = lset(); s.value = Math.min(9999, Math.round((C.dec(v) ?? 0) * unit(s))); return 1; },
   lsnote(v) { lset().note = v; return 1; }, lnotew(v) { st.live.note = v; return 1; }, lnote(v, id) { st.logs.find(l => l.id === id).note = v; return 1; },

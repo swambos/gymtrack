@@ -1,5 +1,5 @@
 // Offline: rete se disponibile entro 3 secondi, altrimenti la copia salvata
-const V = 'gymtrack-50a6a59bc2', F = ['./', 'piani.json', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const V = 'gymtrack-deaf1c855d', F = ['./', 'piani.json', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(k => k.addAll(F)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('gymtrack-') && k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

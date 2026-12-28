@@ -22,3 +22,8 @@ test('promemoria', () => {
   A.equal(i.match(/BEGIN:VEVENT/g).length, 3); A.match(i, /DTSTART:20261228T080000/); A.match(i, /SUMMARY:Pillola\\, 1\r\n/); A.match(i, /DTSTART:20261228T173000[\s\S]*INTERVAL=3/); A.match(i, /DTSTART:20261230T173000/); A.ok(!/20261229T1730/.test(i)); A.ok(!/Durante/.test(i)); A.match(i, /DTSTAMP:\d{8}T\d{6}Z/);
 });
 test('timer e storico', () => { let t = C.timer.start(60, 0); t = C.timer.pause(t, 2e4); A.equal(C.timer.left(t, 9e9), 40); const l = (d, kg) => ({ start: D(d, 18), exercises: [{ name: 'Panca', sets: [{ kind: 'reps', value: 10, weight: kg }] }] }); A.deepEqual(C.period([l(10, 40), l(20, 50)], 8, D(24)).now, { n: 1, vol: 500, reps: 10 }); });
+test('carichi: vince la scelta più recente', () => {
+  const s = set('reps', 10, 50), r = (t, ...x) => ({ t, same: true, sets: x }), did = { planned: { id: s.id }, weight: 55 };
+  A.equal(C.startWeight(s, 0, { sets: [], same: false }, {}), 50); A.equal(C.startWeight(s, 1, r(5, did), {}), 55); A.equal(C.startWeight(s, 0, r(5, did), { [s.id]: { v: 60, t: 9 } }), 60); A.equal(C.startWeight(s, 0, r(20, did), { [s.id]: { v: 60, t: 9 } }), 55);
+  A.equal(C.startWeight(s, 0, r(5, { planned: { id: 'altra' }, weight: 99 }), {}), 50, 'serie saltata: non prende il carico di un\'altra'); A.equal(C.startWeight(s, 0, { sets: [], same: false }, { [s.id]: { v: null, t: 9 } }), null);
+});
